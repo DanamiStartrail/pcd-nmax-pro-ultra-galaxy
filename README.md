@@ -9,7 +9,7 @@
 [![Model B](https://img.shields.io/badge/Model_B-MobileNetV2-009688?style=flat-square)](https://keras.io/api/applications/mobilenet/)
 
 Repositori utama Tugas Besar mata kuliah **Pengolahan Citra Digital (IF25-40410)** — Kelas RA, Program Studi Teknik Informatika, Institut Teknologi Sumatera (ITERA). Proyek ini mengomparasikan pendekatan **Pengolahan Citra Klasik (Model A)** dan **Deep Learning (Model B — MobileNetV2)** dalam mengenali jenis makanan Indonesia.
-[Simulasi Aplikasi Demo Streamlit](https://nmax-demo-aplication.streamlit.app/)
+* Untuk demo simulasinya bisa dilihat di link berikut ini:[Simulasi Aplikasi Demo Streamlit](https://nmax-demo-aplication.streamlit.app/)
 
 ---
 
