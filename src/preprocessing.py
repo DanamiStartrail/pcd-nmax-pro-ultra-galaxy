@@ -22,7 +22,7 @@ def pil_to_bgr(image_pil: Image.Image) -> np.ndarray:
 
 
 def bgr_to_rgb(img_bgr: np.ndarray) -> np.ndarray:
-    """Mengonversi array BGR menjadi RGB untuk ditampilkan di Streamlit/Matplotlib."""
+    """Mengonversi array BGR menjadi RGB untuk ditampilkan di Streamlit."""
     return cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
 

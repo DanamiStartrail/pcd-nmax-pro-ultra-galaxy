@@ -1,103 +1,75 @@
-from pathlib import Path
-
 import cv2
 import numpy as np
-from joblib import Parallel, delayed
 from skimage.feature import graycomatrix, graycoprops
 
-from .preprocessing import IMG_SIZE, bgr_to_rgb, preprocess, read_img
-from .segmentation import segment, segment_steps
-
-H_BINS = (8, 8, 8)  # Histogram HSV 3D -> 512 bin
+H_BINS = (8, 8, 8)
 GLCM_LEVELS = 32
 GLCM_PROPS = ["contrast", "homogeneity", "energy", "correlation"]
 
 
-def color_hist(img_bgr: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Ekstraksi histogram warna HSV 3D ternormalisasi (512 dimensi) pada area masker."""
+def color_hist(img_bgr: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:
+    """Menghitung histogram warna HSV 3D ter-normalisasi (512 dimensi)."""
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
-    h = cv2.calcHist([hsv], [0, 1, 2], mask, H_BINS, [0, 180, 0, 256, 0, 256]).flatten()
-    return h / (h.sum() + 1e-12)
+    hist = cv2.calcHist([hsv], [0, 1, 2], mask, list(H_BINS), [0, 180, 0, 256, 0, 256])
+    hist = hist.flatten().astype(np.float64)
+    total = hist.sum()
+    return hist / total if total > 0 else hist
 
 
-def glcm_feats(img_bgr: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Ekstraksi 4 fitur tekstur GLCM (32 level, 4 sudut) khusus piksel di dalam masker."""
-    g = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    ys, xs = np.where(mask > 0)
-    if len(ys) == 0 or len(xs) == 0:
-        return np.zeros(len(GLCM_PROPS), dtype=np.float64)
+def glcm_feats(
+    img_bgr: np.ndarray, mask: np.ndarray | None = None
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Menghitung 4 fitur tekstur GLCM pada bounding box area objek makanan."""
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
 
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    g, m = g[y0:y1, x0:x1], mask[y0:y1, x0:x1]
+    if mask is not None and np.any(mask > 0):
+        ys, xs = np.where(mask > 0)
+        y0, y1 = ys.min(), ys.max() + 1
+        x0, x1 = xs.min(), xs.max() + 1
+        gray_crop = gray[y0:y1, x0:x1]
+        mask_crop = mask[y0:y1, x0:x1]
+    else:
+        gray_crop = gray
+        mask_crop = np.full_like(gray, 255)
 
-    # Level 1..GLCM_LEVELS untuk objek makanan; 0 untuk area latar belakang
-    q = (g.astype(np.float32) / 256.0 * (GLCM_LEVELS - 1)).astype(np.uint8) + 1
-    q[m == 0] = 0
+    # Kuantisasi 1..31 untuk makanan, 0 untuk latar belakang di luar masker
+    quantized = (
+        np.floor(gray_crop.astype(np.float32) / 256.0 * (GLCM_LEVELS - 1)).astype(
+            np.uint8
+        )
+        + 1
+    )
+    quantized[mask_crop == 0] = 0
 
-    P = graycomatrix(
-        q,
+    angles = [0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4]
+    glcm = graycomatrix(
+        quantized,
         distances=[1],
-        angles=[0, np.pi / 4, np.pi / 2, 3 * np.pi / 4],
-        levels=GLCM_LEVELS + 1,
+        angles=angles,
+        levels=GLCM_LEVELS,
         symmetric=True,
         normed=False,
     )
-    P = P[1:, 1:, :, :].astype(np.float64)  # Buang level 0 (luar masker)
-    s = P.sum(axis=(0, 1), keepdims=True)
-    s[s == 0] = 1
-    P = P / s
 
-    return np.array([graycoprops(P, p).mean() for p in GLCM_PROPS], dtype=np.float64)
+    # Buang level 0 (piksel latar belakang) sebelum normalisasi & hitung properti
+    glcm_obj = glcm[1:, 1:, :, :].astype(np.float64)
+    denom = glcm_obj.sum(axis=(0, 1), keepdims=True)
+    glcm_norm = np.divide(glcm_obj, denom, out=np.zeros_like(glcm_obj), where=denom > 0)
 
+    feat_dict: dict[str, float] = {}
+    feat_list: list[float] = []
+    for prop in GLCM_PROPS:
+        val = float(graycoprops(glcm_norm, prop).mean())
+        feat_dict[prop] = val
+        feat_list.append(val)
 
-def extract(
-    path: str | Path,
-    use_blur: bool = True,
-    use_seg: bool = True,
-    return_mask: bool = False,
-):
-    """Ekstraksi fitur dari path file citra (sesuai fungsi extract di notebook)."""
-    img = preprocess(read_img(path), use_blur=use_blur)
-    mask = segment(img, use_seg=use_seg)
-    out = (color_hist(img, mask), glcm_feats(img, mask))
-    return (out + (mask,)) if return_mask else out
+    return np.array(feat_list, dtype=np.float64), feat_dict
 
 
-def extract_all(paths: list[str | Path], n_jobs: int = -1, **kw):
-    """Ekstraksi fitur paralel untuk daftar path citra."""
-    res = Parallel(n_jobs=n_jobs)(delayed(extract)(p, **kw) for p in paths)
-    return np.stack([r[0] for r in res]), np.stack([r[1] for r in res])
-
-
-def extract_from_bgr(
-    img_bgr: np.ndarray, use_blur: bool = True, use_seg: bool = True
-) -> dict:
-    """Pipeline lengkap Model A untuk 1 citra BGR (mengembalikan tahapan visual & fitur)."""
-    resized = cv2.resize(img_bgr, (IMG_SIZE, IMG_SIZE), interpolation=cv2.INTER_AREA)
-    blurred = preprocess(img_bgr, use_blur=use_blur)
-    seg_info = segment_steps(blurred, use_seg=use_seg)
-    mask_final = seg_info["mask_final"]
-
-    segmented_bgr = cv2.bitwise_and(blurred, blurred, mask=mask_final)
-    hist_vec = color_hist(blurred, mask_final)
-    glcm_vec = glcm_feats(blurred, mask_final)
-
-    glcm_dict = {
-        "Contrast": round(float(glcm_vec[0]), 4),
-        "Homogeneity": round(float(glcm_vec[1]), 4),
-        "Energy": round(float(glcm_vec[2]), 4),
-        "Correlation": round(float(glcm_vec[3]), 4),
-    }
-
-    return {
-        "resized_rgb": bgr_to_rgb(resized),
-        "blurred_rgb": bgr_to_rgb(blurred),
-        "s_channel": seg_info["s_channel"],
-        "mask_otsu": seg_info["mask_otsu"],
-        "mask_final": mask_final,
-        "fallback_triggered": seg_info["fallback_triggered"],
-        "segmented_rgb": bgr_to_rgb(segmented_bgr),
-        "hist_features": hist_vec,
-        "glcm_vector": glcm_vec,
-        "glcm_features": glcm_dict,
-    }
+def extract_all(
+    img_bgr: np.ndarray, mask: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    """Mengekstrak histogram HSV dan fitur tekstur GLCM sekaligus."""
+    hist = color_hist(img_bgr, mask)
+    glcm_vec, glcm_dict = glcm_feats(img_bgr, mask)
+    return hist, glcm_vec, glcm_dict

@@ -1,109 +1,70 @@
 import sys
-import time
 from pathlib import Path
 
 import joblib
 import numpy as np
-from scipy.spatial.distance import cdist
-from sklearn.metrics import accuracy_score
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
-
-from .evaluation import metrics
-
-ROOT_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL_A_PATH = ROOT_DIR / "models" / "model_a.joblib"
 
 
 class PrototypeClassifier:
-    """Skenario 1 Model A: d = w * Bhattacharyya(hist HSV) + (1 - w) * Euclidean(GLCM z-score)."""
+    """Kelas pembungkus agar objek PrototypeClassifier di model_a.joblib dapat dimuat."""
 
-    def __init__(self, w_grid=(0.3, 0.5, 0.7)):
-        self.w_grid = w_grid
-        self.w = None
+    def __init__(self, w: float = 0.7):
+        self.w = w
 
-    def fit(self, H: np.ndarray, G: np.ndarray, y: np.ndarray):
-        self.mu, self.sd = G.mean(0), G.std(0) + 1e-9
-        Z = (G - self.mu) / self.sd
-        self.classes = np.unique(y)
-        self.PH = np.stack([H[y == c].mean(0) for c in self.classes])
-        self.PG = np.stack([Z[y == c].mean(0) for c in self.classes])
-        return self
-
-    def _dists(self, H: np.ndarray, G: np.ndarray):
-        bc = np.sqrt(H) @ np.sqrt(self.PH).T
-        db = np.sqrt(np.clip(1 - bc, 0, None))  # Bhattacharyya distance
-        de = cdist((G - self.mu) / self.sd, self.PG)  # Euclidean pada GLCM z-score
-        return db, de
-
-    def combined_distance(self, H: np.ndarray, G: np.ndarray, w: float | None = None):
-        w = self.w if w is None else w
-        db, de = self._dists(H, G)
-        return w * db + (1 - w) * de
-
-    def tune_w(self, H: np.ndarray, G: np.ndarray, y: np.ndarray):
-        db, de = self._dists(H, G)
-        scores = {
-            w: accuracy_score(y, self.classes[(w * db + (1 - w) * de).argmin(1)])
-            for w in self.w_grid
-        }
-        self.w = max(scores, key=scores.get)
-        return scores
-
-    def predict(self, H: np.ndarray, G: np.ndarray, w: float | None = None):
-        dists = self.combined_distance(H, G, w=w)
-        return self.classes[dists.argmin(1)]
-
-
-def feat_svm(H: np.ndarray, G: np.ndarray) -> np.ndarray:
-    """Gabungan akar histogram HSV (Hellinger) + 4 nilai GLCM."""
-    return np.hstack([np.sqrt(H), G])
-
-
-def fit_svm(Htr, Gtr, ytr, Hva, Gva, yva, seed: int = 42):
-    """Pencarian hyperparameter terbaik SVM RBF pada data validasi."""
-    sc = StandardScaler().fit(feat_svm(Htr, Gtr))
-    Xtr, Xva = sc.transform(feat_svm(Htr, Gtr)), sc.transform(feat_svm(Hva, Gva))
-    best, best_acc, params = None, -1.0, (1, "scale")
-    for C in [1, 10, 100]:
-        for g in ["scale", 1e-3, 1e-2]:
-            m = SVC(C=C, gamma=g, kernel="rbf", random_state=seed).fit(Xtr, ytr)
-            a = accuracy_score(yva, m.predict(Xva))
-            if a > best_acc:
-                best, best_acc, params = m, a, (C, g)
-    return sc, best, params
-
-
-def run_baseline(feats: dict, y_splits: dict):
-    """Baseline: histogram warna citra utuh (Hellinger) + k-NN."""
-    Htr, _ = feats["train"]
-    Hva, _ = feats["val"]
-    Hte, _ = feats["test"]
-    ytr, yva, yte = y_splits["train"], y_splits["val"], y_splits["test"]
-
-    best_k, best_a = 1, -1.0
-    for k in [1, 3, 5, 7, 9]:
-        a = accuracy_score(
-            yva,
-            KNeighborsClassifier(k, metric="euclidean")
-            .fit(np.sqrt(Htr), ytr)
-            .predict(np.sqrt(Hva)),
+    def _get_prototypes(self):
+        h_proto = getattr(
+            self,
+            "proto_h",
+            getattr(self, "hist_protos", getattr(self, "h_protos", None)),
         )
-        if a > best_a:
-            best_k, best_a = k, a
+        g_proto = getattr(
+            self,
+            "proto_g",
+            getattr(self, "glcm_protos", getattr(self, "g_protos", None)),
+        )
+        scaler = getattr(self, "scaler", None)
+        classes = getattr(self, "classes_", getattr(self, "classes", None))
+        return h_proto, g_proto, scaler, classes
 
-    knn = KNeighborsClassifier(best_k).fit(np.sqrt(Htr), ytr)
-    return metrics(yte, knn.predict(np.sqrt(Hte))), best_k
+    def predict_distances(
+        self, hist: np.ndarray, glcm_vec: np.ndarray
+    ) -> dict[str, float]:
+        h_proto, g_proto, scaler, classes = self._get_prototypes()
+        if h_proto is None or classes is None:
+            return {}
+
+        g_scaled = (
+            scaler.transform(glcm_vec.reshape(1, -1))[0]
+            if scaler is not None
+            else glcm_vec
+        )
+        w = getattr(self, "w", 0.7)
+        dists: dict[str, float] = {}
+
+        for idx, cls_name in enumerate(classes):
+            ph = h_proto[idx] if not isinstance(h_proto, dict) else h_proto[cls_name]
+            bc = np.sum(np.sqrt(np.maximum(hist, 0) * np.maximum(ph, 0)))
+            d_bhatt = float(np.sqrt(max(0.0, 1.0 - bc)))
+
+            if g_proto is not None:
+                pg = (
+                    g_proto[idx] if not isinstance(g_proto, dict) else g_proto[cls_name]
+                )
+                d_eucl = float(np.linalg.norm(g_scaled - pg))
+                dists[str(cls_name)] = w * d_bhatt + (1.0 - w) * d_eucl
+            else:
+                dists[str(cls_name)] = d_bhatt
+
+        return dists
 
 
-def load_model_a(model_path: str | Path = DEFAULT_MODEL_A_PATH) -> dict | None:
-    """Memuat model_a.joblib ('proto', 'scaler', 'svm', 'classes')."""
+def load_model_a(model_path: str | Path) -> dict | None:
+    """Memuat bundel model_a.joblib dari folder models/."""
     path = Path(model_path)
     if not path.exists():
         return None
 
-    # Pastikan PrototypeClassifier tersedia di __main__ saat unpickle dari notebook
+    # Daftarkan PrototypeClassifier ke __main__ agar joblib tidak error saat unpickle
     main_mod = sys.modules.get("__main__")
     if main_mod is not None and not hasattr(main_mod, "PrototypeClassifier"):
         setattr(main_mod, "PrototypeClassifier", PrototypeClassifier)
@@ -111,56 +72,67 @@ def load_model_a(model_path: str | Path = DEFAULT_MODEL_A_PATH) -> dict | None:
     return joblib.load(path)
 
 
-def predict_model_a(hist_vec: np.ndarray, glcm_vec: np.ndarray, artifact: dict) -> dict:
-    """Inferensi 1 citra untuk Model A Skenario 1 (Prototipe) dan Skenario 2 (SVM)."""
-    t0 = time.perf_counter()
-    classes = artifact["classes"]
-    proto: PrototypeClassifier = artifact["proto"]
-    scaler: StandardScaler = artifact["scaler"]
-    svm: SVC = artifact["svm"]
+def feat_svm(hist: np.ndarray, glcm_vec: np.ndarray, scaler) -> np.ndarray:
+    """Membentuk vektor fitur Hellinger(HSV) + StandardScaler(GLCM) untuk SVM."""
+    h_hellinger = np.sqrt(np.maximum(hist, 0.0))
+    n_expected = getattr(scaler, "n_features_in_", len(glcm_vec))
+    if n_expected == len(glcm_vec):
+        g_scaled = scaler.transform(glcm_vec.reshape(1, -1))[0]
+        return np.concatenate([h_hellinger, g_scaled])
+    raw = np.concatenate([h_hellinger, glcm_vec])
+    return scaler.transform(raw.reshape(1, -1))[0]
 
-    H = hist_vec[None, :]
-    G = glcm_vec[None, :]
 
-    # Skenario 1: Prototipe + jarak gabungan
-    dists = proto.combined_distance(H, G)[0]
-    s1_idx = int(np.argmin(dists))
-    s1_class = classes[s1_idx]
-    # Konversi jarak ke skor kemiripan relatif (softmax negatif jarak)
-    inv_scores = np.exp(-dists * 5.0)
-    s1_probs = inv_scores / inv_scores.sum()
-    top3_s1_idx = np.argsort(s1_probs)[::-1][:3]
-    top3_s1 = [
-        {"Kelas": classes[i], "Skor Kemiripan (%)": round(float(s1_probs[i]) * 100, 2)}
-        for i in top3_s1_idx
-    ]
+def predict_model_a(bundle: dict, hist: np.ndarray, glcm_vec: np.ndarray) -> dict:
+    """Melakukan prediksi kelas menggunakan Model A (SVM Skenario 2 & Prototipe Skenario 1)."""
+    classes = [str(c) for c in bundle["classes"]]
+    svm = bundle["svm"]
+    scaler = bundle["scaler"]
 
-    # Skenario 2: SVM multi-kelas
-    X_svm = scaler.transform(feat_svm(H, G))
-    s2_idx = int(svm.predict(X_svm)[0])
-    s2_class = classes[s2_idx]
+    x_feat = feat_svm(hist, glcm_vec, scaler).reshape(1, -1)
+    pred_raw = svm.predict(x_feat)[0]
 
-    top3_s2 = []
-    if hasattr(svm, "decision_function"):
-        dec = svm.decision_function(X_svm)[0]
-        exp_dec = np.exp(dec - np.max(dec))
-        s2_probs = exp_dec / exp_dec.sum()
-        top3_s2_idx = np.argsort(s2_probs)[::-1][:3]
-        top3_s2 = [
-            {
-                "Kelas": classes[i],
-                "Skor Relatif (%)": round(float(s2_probs[i]) * 100, 2),
-            }
-            for i in top3_s2_idx
-        ]
+    if isinstance(pred_raw, (int, np.integer)):
+        pred_label = classes[int(pred_raw)]
+    else:
+        pred_label = str(pred_raw)
 
-    elapsed = time.perf_counter() - t0
+    top3: list[tuple[str, float]] = []
+    confidence = None
+
+    if hasattr(svm, "predict_proba"):
+        try:
+            probs = svm.predict_proba(x_feat)[0]
+            order = np.argsort(probs)[::-1]
+            confidence = float(probs[order[0]])
+            top3 = [(classes[i], float(probs[i])) for i in order[:3]]
+        except Exception:
+            pass
+
+    if not top3 and hasattr(svm, "decision_function"):
+        scores = np.ravel(svm.decision_function(x_feat))
+        if len(scores) == len(classes):
+            exp_s = np.exp(scores - np.max(scores))
+            probs = exp_s / exp_s.sum()
+            order = np.argsort(probs)[::-1]
+            confidence = float(probs[order[0]])
+            top3 = [(classes[i], float(probs[i])) for i in order[:3]]
+
+    if not top3:
+        top3 = [(pred_label, 1.0)]
+
+    # Opsional: hitung juga jarak Skenario 1 (PrototypeClassifier) jika tersedia
+    proto_pred = None
+    proto = bundle.get("proto")
+    if proto is not None and hasattr(proto, "predict_distances"):
+        dists = proto.predict_distances(hist, glcm_vec)
+        if dists:
+            proto_pred = min(dists.items(), key=lambda x: x[1])[0]
+
     return {
-        "s1_class": s1_class,
-        "s1_distance": round(float(dists[s1_idx]), 4),
-        "s1_weight_w": float(proto.w),
-        "s1_top3": top3_s1,
-        "s2_class": s2_class,
-        "s2_top3": top3_s2,
-        "inference_time": elapsed,
+        "label": pred_label,
+        "confidence": confidence,
+        "top3": top3,
+        "proto_label": proto_pred,
+        "classes": classes,
     }
