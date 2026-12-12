@@ -20,6 +20,7 @@ ASSETS_DIR = ROOT_DIR / "assets"
 MODEL_A_PATH = MODELS_DIR / "model_a.joblib"
 MODEL_B_PATH = MODELS_DIR / "model_b_mobilenetv2.keras"
 EVAL_CSV_PATH = ROOT_DIR / "hasil_perbandingan.csv"
+NORM_CSV_PATH = ROOT_DIR / "selisih_normalisasi.csv"
 
 DEFAULT_CLASSES = [
     "ayam_goreng",
@@ -291,6 +292,17 @@ with tab_eval:
             "Letakkan file `hasil_perbandingan.csv` dari notebook tim di folder root repositori "
             "untuk menampilkan tabel metrik lengkap secara otomatis, atau lihat rinciannya pada "
             "`notebooks/Tubes_PCD_NMAX.ipynb`."
+        )
+
+    st.divider()
+    st.subheader("Uji Dampak Normalisasi Fitur & Citra")
+    if NORM_CSV_PATH.exists():
+        df_norm = pd.read_csv(NORM_CSV_PATH)
+        st.dataframe(df_norm, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Letakkan file `selisih_normalisasi.csv` dari notebook tim di folder root repositori "
+            "untuk menampilkan tabel uji dampak normalisasi secara otomatis."
         )
 
     cm_path = ASSETS_DIR / "confusion_matrix.png"
