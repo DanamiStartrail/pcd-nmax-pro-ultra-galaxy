@@ -1,9 +1,15 @@
-Skenario,Akurasi (%),Macro F1,Waktu Inferensi (ms),Status Catatan
-Baseline (HSV + Bhattacharyya),0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Model A - Skenario 1 (Prototipe + Jarak),0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Model A - Skenario 2 (SVM),0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Ablasi 1 - Tanpa Gaussian Blur,0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Ablasi 2 - Tanpa Morfologi Opening-Closing,0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Ablasi 3 - Hanya Fitur Warna HSV,0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Ablasi 4 - Hanya Fitur Tekstur GLCM,0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
-Model B - MobileNetV2 Fine-Tuning,0.0,0.00,0.0,Placeholder sementara (menunggu hasil notebook)
+Skenario,acc,precision_macro,recall_macro,f1_macro,selisih_vs_baseline (poin),"memenuhi target (acc>=80, F1>=0.80)"
+"Baseline (hist HSV utuh + k-NN, k=1)",59.96,0.6103,0.5998,0.6021,0.0,False
+Model A - S1 prototipe (w=0.7),30.38,0.3161,0.304,0.2909,-29.58,False
+Model A - S2 SVM,68.81,0.6989,0.689,0.6896,8.85,False
+Ablasi 1: tanpa praproses - S1,31.39,0.3502,0.3151,0.3016,-28.57,False
+Ablasi 1: tanpa praproses - S2,70.62,0.7093,0.7073,0.7062,10.66,False
+Ablasi 2: tanpa segmentasi - S1,24.75,0.2648,0.2484,0.2246,-35.21,False
+Ablasi 2: tanpa segmentasi - S2,67.81,0.6873,0.6783,0.6811,7.85,False
+Ablasi 3: tanpa fitur warna - S1,19.32,0.1984,0.1928,0.1706,-40.64,False
+Ablasi 3: tanpa fitur warna - S2,34.0,0.3465,0.3407,0.3352,-25.96,False
+Ablasi 4: tanpa fitur tekstur - S1,35.21,0.3879,0.3536,0.3275,-24.75,False
+Ablasi 4: tanpa fitur tekstur - S2,66.2,0.6667,0.6628,0.6631,6.24,False
+Ablasi 5: segmentasi Otsu (pembanding) - S1,29.58,0.2846,0.2973,0.2752,-30.38,False
+Ablasi 5: segmentasi Otsu (pembanding) - S2,64.99,0.6508,0.6505,0.6478,5.03,False
+Model B - MobileNetV2 fine-tuning,87.53,0.8801,0.8753,0.8748,27.57,True
