@@ -1,0 +1,7 @@
+Model,Versi,selisih acc (poin),selisih F1,penilaian
+Baseline (hist HSV utuh + k-NN),Tanpa z-score & akar (histogram tetap proporsi),-3.02,-0.0333,menurun
+Baseline (hist HSV utuh + k-NN),Tanpa normalisasi sama sekali,-3.02,-0.0333,menurun
+Model A - S1 prototipe,Tanpa z-score & akar (histogram tetap proporsi),0.81,-0.0033,"selisih kecil (<0,02), belum bisa disimpulkan"
+Model A - S2 SVM,Tanpa z-score & akar (histogram tetap proporsi),-15.69,-0.1618,menurun
+Model A - S2 SVM,Tanpa normalisasi sama sekali,-3.82,-0.0394,menurun
+Model B - MobileNetV2 fine-tuning,Tanpa normalisasi sama sekali,-42.66,-0.4313,menurun
