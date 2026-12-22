@@ -20,7 +20,11 @@ ASSETS_DIR = ROOT_DIR / "assets"
 MODEL_A_PATH = MODELS_DIR / "model_a.joblib"
 MODEL_B_PATH = MODELS_DIR / "model_b_mobilenetv2.keras"
 EVAL_CSV_PATH = ROOT_DIR / "hasil_perbandingan.csv"
-NORM_CSV_PATH = ROOT_DIR / "selisih_normalisasi.csv"
+PER_CLASS_CSV_PATH = ROOT_DIR / "metrik_per_kelas.csv"
+NORM_CMP_CSV_PATH = ROOT_DIR / "perbandingan_normalisasi.csv"
+NORM_DIFF_CSV_PATH = ROOT_DIR / "selisih_normalisasi.csv"
+CM_ASSET_PATH = ASSETS_DIR / "confusion_matrix.png"
+CM_ROOT_PATH = ROOT_DIR / "confusion_matrix.png"
 
 DEFAULT_CLASSES = [
     "ayam_goreng",
@@ -71,7 +75,7 @@ def plot_hsv_histogram(hist):
 st.title("🍛 Pengenalan Jenis Makanan Indonesia di Kantin")
 st.caption(
     "Tugas Besar Pengolahan Citra Digital (IF25-40410) — Kelompok NMAX | "
-    "Komparasi Model A (PCD Klasik: HSV + GLCM + SVM) vs Model B (Deep Learning: MobileNetV2)"
+    "Model A (K-means Lab + GrabCut + HSV + GLCM + SVM/Prototipe) vs Model B (MobileNetV2)"
 )
 
 bundle_a = get_cached_model_a()
@@ -82,7 +86,7 @@ class_names = (
     else DEFAULT_CLASSES
 )
 
-# Sidebar status model & sumber citra
+# Sidebar status model, input citra, dan konfigurasi Model A
 with st.sidebar:
     st.header("Status Model")
     if bundle_a is not None:
@@ -108,7 +112,7 @@ with st.sidebar:
     input_mode = st.radio(
         "Pilih sumber gambar:",
         ["Unggah Gambar Sendiri", "Gunakan Sampel Uji"],
-        index=0 if not sample_files else 0,
+        index=0,
     )
 
     selected_image: Image.Image | None = None
@@ -129,7 +133,19 @@ with st.sidebar:
         else:
             st.info("Belum ada file gambar di folder `data/samples/`.")
 
-    use_blur = st.checkbox("Aktifkan Gaussian Blur (5×5) pada Model A", value=True)
+    st.divider()
+    st.header("Konfigurasi Model A")
+    use_blur = st.checkbox("Aktifkan Gaussian Blur (5×5)", value=True)
+    seg_method = st.radio(
+        "Metode segmentasi:",
+        ["kmeans_grabcut", "otsu"],
+        index=0,
+        format_func=lambda m: (
+            "K-means Lab + GrabCut (Usulan)"
+            if m == "kmeans_grabcut"
+            else "Otsu Saturasi HSV (Pembanding)"
+        ),
+    )
 
 tab_a, tab_b, tab_cmp, tab_eval = st.tabs(
     [
@@ -152,7 +168,7 @@ else:
     # Jalankan Pipeline Model A
     t0_a = time.perf_counter()
     preprocessed_bgr = preprocess(img_bgr, use_blur=use_blur)
-    seg_res = segment(preprocessed_bgr)
+    seg_res = segment(preprocessed_bgr, method=seg_method)
     hist_vec, glcm_vec, glcm_dict = extract_all(preprocessed_bgr, seg_res["mask"])
     pred_a = (
         predict_model_a(bundle_a, hist_vec, glcm_vec) if bundle_a is not None else None
@@ -170,31 +186,74 @@ else:
     # TAB 1: MODEL A
     with tab_a:
         st.subheader("Tahapan Pengolahan Citra Klasik (Model A)")
-        c1, c2, c3, c4 = st.columns(4)
-        c1.image(
-            bgr_to_rgb(preprocessed_bgr),
-            caption="1. Resize 224×224 + Blur",
-            use_container_width=True,
-        )
-        c2.image(
-            seg_res["s_channel"],
-            caption="2. Kanal Saturasi (S) HSV",
-            use_container_width=True,
-        )
-        c3.image(
-            seg_res["mask"],
-            caption="3. Masker Otsu + Morfologi",
-            use_container_width=True,
-        )
-        c4.image(
-            bgr_to_rgb(seg_res["segmented"]),
-            caption="4. Hasil Segmentasi Objek",
-            use_container_width=True,
-        )
+        if seg_method == "kmeans_grabcut":
+            c1, c2, c3, c4, c5 = st.columns(5)
+            c1.image(
+                bgr_to_rgb(preprocessed_bgr),
+                caption="1. Resize 224×224" + (" + Blur" if use_blur else ""),
+                use_container_width=True,
+            )
+            c2.image(
+                seg_res["init_mask"],
+                caption="2. K-means Lab (Awal)",
+                use_container_width=True,
+            )
+            c3.image(
+                seg_res["grabcut_mask"],
+                caption="3. GrabCut",
+                use_container_width=True,
+            )
+            c4.image(
+                seg_res["mask"],
+                caption="4. Morfologi & Isi Lubang",
+                use_container_width=True,
+            )
+            c5.image(
+                bgr_to_rgb(seg_res["segmented"]),
+                caption="5. Hasil Segmentasi",
+                use_container_width=True,
+            )
+        else:
+            c1, c2, c3, c4 = st.columns(4)
+            c1.image(
+                bgr_to_rgb(preprocessed_bgr),
+                caption="1. Resize 224×224" + (" + Blur" if use_blur else ""),
+                use_container_width=True,
+            )
+            c2.image(
+                seg_res["s_channel"],
+                caption="2. Kanal Saturasi (S) HSV",
+                use_container_width=True,
+            )
+            c3.image(
+                seg_res["mask"],
+                caption="3. Masker Otsu + Morfologi",
+                use_container_width=True,
+            )
+            c4.image(
+                bgr_to_rgb(seg_res["segmented"]),
+                caption="4. Hasil Segmentasi",
+                use_container_width=True,
+            )
+
+        if seg_res["fallback_triggered"]:
+            st.info(
+                "Luas area hasil segmentasi < 5% citra, sehingga masker otomatis "
+                "dikembalikan ke seluruh citra (fallback)."
+            )
+
+        if seg_method != "kmeans_grabcut" or not use_blur:
+            st.caption(
+                "Catatan: bobot `model_a.joblib` dilatih dengan `use_blur=True` dan "
+                "segmentasi `kmeans_grabcut`. Perubahan opsi di sidebar berguna untuk "
+                "eksplorasi visual dan perbandingan ablasi."
+            )
 
         col_feat1, col_feat2 = st.columns([1.2, 1])
         with col_feat1:
-            st.pyplot(plot_hsv_histogram(hist_vec))
+            fig_hist = plot_hsv_histogram(hist_vec)
+            st.pyplot(fig_hist)
+            plt.close(fig_hist)
         with col_feat2:
             st.markdown("**Fitur Tekstur GLCM (Area Makanan)**")
             df_glcm = pd.DataFrame(
@@ -207,14 +266,54 @@ else:
 
         st.divider()
         if pred_a is not None:
-            st.success(
-                f"**Prediksi Model A (SVM):** {format_label(pred_a['label'])} "
-                f"({time_a_ms:.1f} ms)"
-            )
-            if pred_a.get("proto_label"):
-                st.caption(
-                    f"Prediksi Skenario 1 (Prototipe + Jarak): **{format_label(pred_a['proto_label'])}**"
+            col_s2, col_s1 = st.columns(2)
+            with col_s2:
+                st.success(
+                    f"**Skenario 2 — SVM RBF:** {format_label(pred_a['label'])} "
+                    f"({time_a_ms:.1f} ms)"
                 )
+                if pred_a["top3"]:
+                    df_top3_a = pd.DataFrame(
+                        {
+                            "Peringkat": list(range(1, len(pred_a["top3"]) + 1)),
+                            "Jenis Makanan": [
+                                format_label(lbl) for lbl, _ in pred_a["top3"]
+                            ],
+                            f"{pred_a['score_type']} (%)": [
+                                round(p * 100, 2) for _, p in pred_a["top3"]
+                            ],
+                        }
+                    )
+                    st.dataframe(df_top3_a, hide_index=True, use_container_width=True)
+            with col_s1:
+                if pred_a["proto_label"] is not None:
+                    w_txt = (
+                        f", w={pred_a['proto_w']:.1f}"
+                        if pred_a["proto_w"] is not None
+                        else ""
+                    )
+                    st.info(
+                        f"**Skenario 1 — Prototipe ({w_txt.lstrip(', ')}):** "
+                        f"{format_label(pred_a['proto_label'])} "
+                        f"(jarak min: {pred_a['proto_distance']:.4f})"
+                    )
+                    if pred_a["proto_top3"]:
+                        df_proto = pd.DataFrame(
+                            {
+                                "Peringkat": list(
+                                    range(1, len(pred_a["proto_top3"]) + 1)
+                                ),
+                                "Jenis Makanan": [
+                                    format_label(lbl) for lbl, _ in pred_a["proto_top3"]
+                                ],
+                                "Jarak Gabungan": [
+                                    round(d, 4) for _, d in pred_a["proto_top3"]
+                                ],
+                            }
+                        )
+                        st.dataframe(
+                            df_proto, hide_index=True, use_container_width=True
+                        )
         else:
             st.warning(
                 "Letakkan `model_a.joblib` di folder `models/` untuk menampilkan prediksi kelas Model A."
@@ -230,6 +329,9 @@ else:
                 caption="Citra Masukan (224×224 RGB)",
                 use_container_width=True,
             )
+            st.caption(
+                "Normalisasi `preprocess_input` MobileNetV2 sudah tertanam di dalam berkas `.keras`."
+            )
         with col_res:
             if pred_b is not None:
                 st.success(
@@ -243,7 +345,7 @@ else:
                 st.markdown("**Top-3 Probabilitas Kelas:**")
                 df_top3 = pd.DataFrame(
                     {
-                        "Peringkat": [1, 2, 3],
+                        "Peringkat": list(range(1, len(pred_b["top3"]) + 1)),
                         "Jenis Makanan": [
                             format_label(lbl) for lbl, _ in pred_b["top3"]
                         ],
@@ -265,10 +367,16 @@ else:
         with col_left:
             st.markdown("### 🔬 Model A (PCD Klasik)")
             if pred_a is not None:
-                st.metric("Prediksi Utama", format_label(pred_a["label"]))
+                st.metric("Prediksi Utama (SVM)", format_label(pred_a["label"]))
                 st.metric("Waktu Inferensi", f"{time_a_ms:.1f} ms")
                 if pred_a["confidence"] is not None:
-                    st.write(f"Keyakinan: **{pred_a['confidence'] * 100:.2f}%**")
+                    st.write(
+                        f"{pred_a['score_type']}: **{pred_a['confidence'] * 100:.2f}%**"
+                    )
+                if pred_a["proto_label"] is not None:
+                    st.caption(
+                        f"Skenario 1 (Prototipe): **{format_label(pred_a['proto_label'])}**"
+                    )
             else:
                 st.info("`model_a.joblib` belum dimuat.")
 
@@ -277,38 +385,85 @@ else:
             if pred_b is not None:
                 st.metric("Prediksi Utama", format_label(pred_b["label"]))
                 st.metric("Waktu Inferensi", f"{time_b_ms:.1f} ms")
-                st.write(f"Keyakinan: **{pred_b['confidence'] * 100:.2f}%**")
+                st.write(f"Probabilitas: **{pred_b['confidence'] * 100:.2f}%**")
             else:
                 st.info("`model_b_mobilenetv2.keras` belum dimuat.")
 
+        if pred_a is not None and pred_b is not None:
+            st.divider()
+            if pred_a["label"] == pred_b["label"]:
+                st.success(
+                    f"Kedua model sepakat memprediksi **{format_label(pred_a['label'])}**."
+                )
+            else:
+                st.warning(
+                    f"Prediksi berbeda — Model A: **{format_label(pred_a['label'])}**, "
+                    f"Model B: **{format_label(pred_b['label'])}**."
+                )
+
 # TAB 4: EVALUASI & ABLASI
 with tab_eval:
-    st.subheader("Ringkasan Hasil Evaluasi & Studi Ablasi (Notebook Tim)")
+    st.subheader("1. Ringkasan Hasil Evaluasi & Studi Ablasi")
     if EVAL_CSV_PATH.exists():
         df_eval = pd.read_csv(EVAL_CSV_PATH)
         st.dataframe(df_eval, hide_index=True, use_container_width=True)
     else:
         st.info(
             "Letakkan file `hasil_perbandingan.csv` dari notebook tim di folder root repositori "
-            "untuk menampilkan tabel metrik lengkap secara otomatis, atau lihat rinciannya pada "
-            "`notebooks/Tubes_PCD_NMAX.ipynb`."
+            "untuk menampilkan tabel perbandingan utama secara otomatis."
         )
 
-    st.divider()
-    st.subheader("Uji Dampak Normalisasi Fitur & Citra")
-    if NORM_CSV_PATH.exists():
-        df_norm = pd.read_csv(NORM_CSV_PATH)
-        st.dataframe(df_norm, hide_index=True, use_container_width=True)
-    else:
-        st.info(
-            "Letakkan file `selisih_normalisasi.csv` dari notebook tim di folder root repositori "
-            "untuk menampilkan tabel uji dampak normalisasi secara otomatis."
-        )
-
-    cm_path = ASSETS_DIR / "confusion_matrix.png"
+    cm_path = CM_ASSET_PATH if CM_ASSET_PATH.exists() else CM_ROOT_PATH
     if cm_path.exists():
         st.image(
             str(cm_path),
-            caption="Confusion Matrix Perbandingan Akhir",
+            caption="Confusion Matrix Model A (S1, S2 SVM) dan Model B (MobileNetV2)",
             use_container_width=True,
         )
+
+    st.divider()
+    st.subheader("2. Metrik Per Kelas (Data Uji)")
+    if PER_CLASS_CSV_PATH.exists():
+        df_kelas = pd.read_csv(PER_CLASS_CSV_PATH)
+        if {"Kelas", "Model", "f1"}.issubset(df_kelas.columns):
+            st.markdown("**Ringkasan F1-Score per Kelas:**")
+            pivot_f1 = df_kelas.pivot(
+                index="Kelas", columns="Model", values="f1"
+            ).round(3)
+            st.dataframe(pivot_f1, use_container_width=True)
+        with st.expander(
+            "Lihat tabel lengkap Precision, Recall, F1, & Support per kelas"
+        ):
+            st.dataframe(df_kelas, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Letakkan file `metrik_per_kelas.csv` di folder root repositori untuk "
+            "menampilkan F1-score dan rincian metrik tiap kelas."
+        )
+
+    st.divider()
+    st.subheader("3. Uji Dampak Normalisasi Fitur & Citra")
+    if NORM_CMP_CSV_PATH.exists():
+        st.markdown("**Skor Lengkap Tiap Versi Normalisasi:**")
+        df_norm_cmp = pd.read_csv(NORM_CMP_CSV_PATH)
+        st.dataframe(df_norm_cmp, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Letakkan file `perbandingan_normalisasi.csv` di folder root repositori "
+            "untuk menampilkan perbandingan skor lengkap dengan vs tanpa normalisasi."
+        )
+
+    if NORM_DIFF_CSV_PATH.exists():
+        st.markdown("**Selisih Terhadap Versi Asli (Dengan Normalisasi):**")
+        df_norm_diff = pd.read_csv(NORM_DIFF_CSV_PATH)
+        st.dataframe(df_norm_diff, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Letakkan file `selisih_normalisasi.csv` di folder root repositori "
+            "untuk menampilkan tabel selisih dampak normalisasi."
+        )
+
+    st.caption(
+        "Catatan: jumlah data uji sekitar 500 citra (497 citra), sehingga selisih F1 di bawah "
+        "0,02 (~2–3 poin persentase) masih dapat berasal dari variasi acak."
+    )
