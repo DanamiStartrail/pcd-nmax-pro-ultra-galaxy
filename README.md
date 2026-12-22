@@ -141,5 +141,9 @@ pcd-nmax-pro-ultra-galaxy/
 
 ## 📎 Luaran & Dokumentasi Proyek
 
-- **Kode Sumber & Aplikasi Demo:** Repositori GitHub `pcd-nmax-pro-ultra-galaxy`
-- **Laporan Akhir & Presentasi:** Dokumen Tugas Besar Pengolahan Citra Digital (IF25-40410) — Kelompok NMAX (Kelas RA, ITERA)
+- **Kode Sumber & Aplikasi Demo:** [GitHub — `pcd-nmax-pro-ultra-galaxy`](https://github.com/DanamiStartrail/pcd-nmax-pro-ultra-galaxy)
+- **Dataset:** [Kaggle — `rizkyyk/dataset-food-classification`](https://www.kaggle.com/datasets/rizkyyk/dataset-food-classification)
+- **Laporan Akhir:** [Dokumen Laporan Akhir — Kelompok NMAX (PDF)](https://drive.google.com/file/d/1s9_TP3smKdFmB3Ud9E1h4ihQZeMz-3t6/view?usp=sharing)
+- **Slide Presentasi:** [Slide Presentasi — Kelompok NMAX (PPT/PDF)](https://drive.google.com/file/d/1Lcp68NxxrC1xoFuGV7cWEn2W0whDv0kW/view?usp=sharing)
+
+> *Tugas Besar Pengolahan Citra Digital (IF25-40410) — Kelompok NMAX (Kelas RA, Teknik Informatika ITERA).*
